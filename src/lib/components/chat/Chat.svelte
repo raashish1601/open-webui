@@ -92,6 +92,7 @@
 	import { createOpenAITextStream } from '$lib/apis/streaming';
 	import { getFunctions } from '$lib/apis/functions';
 	import { updateFolderById } from '$lib/apis/folders';
+	import { appendReasoningDelta, getOpenAIReasoningContent } from '$lib/utils/reasoning-stream.js';
 
 	import Banner from '../common/Banner.svelte';
 	import MessageInput from '$lib/components/chat/MessageInput.svelte';
@@ -1602,12 +1603,19 @@
 		}
 
 		if (choices) {
-			if (choices[0]?.message?.content) {
+			const choice = choices[0];
+			const reasoningContent = getOpenAIReasoningContent(choice);
+
+			if (reasoningContent) {
+				message.content = appendReasoningDelta(message.content, reasoningContent);
+			}
+
+			if (choice?.message?.content !== undefined && choice?.message?.content !== null) {
 				// Non-stream response
-				message.content += choices[0]?.message?.content;
+				message.content += choice?.message?.content;
 			} else {
 				// Stream response
-				let value = choices[0]?.delta?.content ?? '';
+				let value = choice?.delta?.content ?? '';
 				if (message.content == '' && value == '\n') {
 					console.log('Empty response');
 				} else {
