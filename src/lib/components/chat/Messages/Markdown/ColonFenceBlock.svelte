@@ -20,7 +20,10 @@
 
 	const fenceType: string = token.fenceType ?? 'default';
 
-	const label = fenceType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+	const labelSource: string = token.fenceLabel ?? fenceType;
+	const label = labelSource
+		.replace(/[_-]+/g, ' ')
+		.replace(/\b\w/g, (c) => c.toUpperCase());
 
 	let copied = false;
 
