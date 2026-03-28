@@ -1,29 +1,36 @@
-import logging
 import json
+import logging
 import time
 import uuid
 from typing import Optional
 
-from sqlalchemy.orm import Session
 from open_webui.internal.db import Base, JSONField, get_db, get_db_context
-from open_webui.models.tags import TagModel, Tag, Tags
-from open_webui.models.folders import Folders
 from open_webui.models.chat_messages import ChatMessage, ChatMessages
+from open_webui.models.folders import Folders
+from open_webui.models.tags import Tag, TagModel, Tags
+from open_webui.utils.chat_state import (
+    normalize_assistant_message_state,
+    normalize_chat_history_message_states,
+)
 from open_webui.utils.misc import sanitize_data_for_db, sanitize_text_for_db
-
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     Column,
     ForeignKey,
+    Index,
     String,
     Text,
-    JSON,
-    Index,
     UniqueConstraint,
+    and_,
+    func,
+    or_,
+    select,
+    text,
 )
-from sqlalchemy import or_, func, select, and_, text
+from sqlalchemy.orm import Session
 from sqlalchemy.sql import exists
 from sqlalchemy.sql.expression import bindparam
 
@@ -285,14 +292,13 @@ class ChatTable:
     def insert_new_chat(self, user_id: str, form_data: ChatForm, db: Optional[Session] = None) -> Optional[ChatModel]:
         with get_db_context(db) as db:
             id = str(uuid.uuid4())
+            chat_data = normalize_chat_history_message_states(self._clean_null_bytes(form_data.chat))
             chat = ChatModel(
                 **{
                     'id': id,
                     'user_id': user_id,
-                    'title': self._clean_null_bytes(
-                        form_data.chat['title'] if 'title' in form_data.chat else 'New Chat'
-                    ),
-                    'chat': self._clean_null_bytes(form_data.chat),
+                    'title': self._clean_null_bytes(chat_data['title'] if 'title' in chat_data else 'New Chat'),
+                    'chat': chat_data,
                     'folder_id': form_data.folder_id,
                     'created_at': int(time.time()),
                     'updated_at': int(time.time()),
@@ -306,7 +312,7 @@ class ChatTable:
 
             # Dual-write initial messages to chat_message table
             try:
-                history = form_data.chat.get('history', {})
+                history = chat_data.get('history', {})
                 messages = history.get('messages', {})
                 for message_id, message in messages.items():
                     if isinstance(message, dict) and message.get('role'):
@@ -323,12 +329,13 @@ class ChatTable:
 
     def _chat_import_form_to_chat_model(self, user_id: str, form_data: ChatImportForm) -> ChatModel:
         id = str(uuid.uuid4())
+        chat_data = normalize_chat_history_message_states(self._clean_null_bytes(form_data.chat))
         chat = ChatModel(
             **{
                 'id': id,
                 'user_id': user_id,
-                'title': self._clean_null_bytes(form_data.chat['title'] if 'title' in form_data.chat else 'New Chat'),
-                'chat': self._clean_null_bytes(form_data.chat),
+                'title': self._clean_null_bytes(chat_data['title'] if 'title' in chat_data else 'New Chat'),
+                'chat': chat_data,
                 'meta': form_data.meta,
                 'pinned': form_data.pinned,
                 'folder_id': form_data.folder_id,
@@ -376,7 +383,8 @@ class ChatTable:
         try:
             with get_db_context(db) as db:
                 chat_item = db.get(Chat, id)
-                chat_item.chat = self._clean_null_bytes(chat)
+                chat = normalize_chat_history_message_states(self._clean_null_bytes(chat))
+                chat_item.chat = chat
                 chat_item.title = self._clean_null_bytes(chat['title']) if 'title' in chat else 'New Chat'
 
                 chat_item.updated_at = int(time.time())
@@ -454,6 +462,8 @@ class ChatTable:
         # Sanitize message content for null characters before upserting
         if isinstance(message.get('content'), str):
             message['content'] = sanitize_text_for_db(message['content'])
+
+        message = normalize_assistant_message_state(message)
 
         user_id = chat.user_id
         chat = chat.chat
