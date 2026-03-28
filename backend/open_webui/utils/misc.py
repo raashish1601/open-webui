@@ -147,19 +147,32 @@ def convert_output_to_messages(output: list, raw: bool = False) -> list[dict]:
 
     messages = []
     pending_tool_calls = []
-    pending_content = []
+    pending_segments = []
 
     def flush_pending():
-        nonlocal pending_content, pending_tool_calls
-        if pending_content or pending_tool_calls:
+        nonlocal pending_segments, pending_tool_calls
+        if pending_segments or pending_tool_calls:
+            content_parts = []
+            reasoning_parts = []
+
+            for segment in pending_segments:
+                if segment['type'] == 'reasoning':
+                    if pending_tool_calls:
+                        reasoning_parts.append(segment['text'])
+                    else:
+                        content_parts.append(f"{segment['start_tag']}{segment['text']}{segment['end_tag']}")
+                else:
+                    content_parts.append(segment['text'])
+
             messages.append(
                 {
                     'role': 'assistant',
-                    'content': '\n'.join(pending_content) if pending_content else '',
+                    'content': '\n'.join(content_parts) if content_parts else '',
+                    **({'reasoning_content': '\n'.join(reasoning_parts)} if reasoning_parts else {}),
                     **({'tool_calls': pending_tool_calls} if pending_tool_calls else {}),
                 }
             )
-            pending_content = []
+            pending_segments = []
             pending_tool_calls = []
 
     for item in output:
@@ -173,7 +186,7 @@ def convert_output_to_messages(output: list, raw: bool = False) -> list[dict]:
                 if part.get('type') == 'output_text':
                     text += part.get('text', '')
             if text:
-                pending_content.append(text)
+                pending_segments.append({'type': 'text', 'text': text})
 
         elif item_type == 'function_call':
             # Collect tool calls to batch into assistant message
@@ -244,7 +257,14 @@ def convert_output_to_messages(output: list, raw: bool = False) -> list[dict]:
                 if reasoning_text:
                     start_tag = item.get('start_tag', '<think>')
                     end_tag = item.get('end_tag', '</think>')
-                    pending_content.append(f'{start_tag}{reasoning_text}{end_tag}')
+                    pending_segments.append(
+                        {
+                            'type': 'reasoning',
+                            'text': reasoning_text,
+                            'start_tag': start_tag,
+                            'end_tag': end_tag,
+                        }
+                    )
             # else: skip reasoning blocks for normal LLM messages
 
         elif item_type == 'open_webui:code_interpreter':
@@ -254,7 +274,9 @@ def convert_output_to_messages(output: list, raw: bool = False) -> list[dict]:
             code_output = item.get('output', '')
 
             if code:
-                pending_content.append(f'<code_interpreter>\n{code}\n</code_interpreter>')
+                pending_segments.append(
+                    {'type': 'text', 'text': f'<code_interpreter>\n{code}\n</code_interpreter>'}
+                )
 
             if code_output:
                 if isinstance(code_output, dict):
@@ -264,7 +286,12 @@ def convert_output_to_messages(output: list, raw: bool = False) -> list[dict]:
                 else:
                     output_text = str(code_output)
                 if output_text:
-                    pending_content.append(f'<code_interpreter_output>\n{output_text}\n</code_interpreter_output>')
+                    pending_segments.append(
+                        {
+                            'type': 'text',
+                            'text': f'<code_interpreter_output>\n{output_text}\n</code_interpreter_output>',
+                        }
+                    )
 
         elif item_type.startswith('open_webui:'):
             # Skip other extension types
