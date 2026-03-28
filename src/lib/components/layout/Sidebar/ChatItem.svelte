@@ -43,6 +43,7 @@
 	import Document from '$lib/components/icons/Document.svelte';
 	import Sparkles from '$lib/components/icons/Sparkles.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import { createSingleFlightAction } from '$lib/utils/create-single-flight-action';
 	import { generateTitle } from '$lib/apis';
 
 	export let className = '';
@@ -89,6 +90,7 @@
 
 	let showShareChatModal = false;
 	let confirmEdit = false;
+	let deleting = false;
 
 	let chatTitle = title;
 
@@ -133,24 +135,29 @@
 		}
 	};
 
-	const deleteChatHandler = async (id) => {
-		const res = await deleteChatById(localStorage.token, id).catch((error) => {
-			toast.error(`${error}`);
-			return null;
-		});
+	const deleteChatHandler = createSingleFlightAction(
+		async (id: string) => {
+			const res = await deleteChatById(localStorage.token, id).catch((error) => {
+				toast.error(`${error}`);
+				return null;
+			});
 
-		if (res) {
-			tags.set(await getAllTags(localStorage.token));
-			if ($chatId === id) {
-				await goto('/');
+			if (res) {
+				tags.set(await getAllTags(localStorage.token));
+				if ($chatId === id) {
+					await goto('/');
 
-				await chatId.set('');
-				await tick();
+					await chatId.set('');
+					await tick();
+				}
+
+				dispatch('change');
 			}
-
-			dispatch('change');
+		},
+		(pending) => {
+			deleting = pending;
 		}
-	};
+	);
 
 	const archiveChatHandler = async (id) => {
 		try {
@@ -528,13 +535,18 @@
 
 				<Tooltip content={$i18n.t('Delete')}>
 					<button
-						class=" self-center dark:hover:text-white transition"
+						class=" self-center dark:hover:text-white transition disabled:cursor-not-allowed disabled:opacity-70"
+						disabled={deleting}
 						on:click={() => {
 							deleteChatHandler(id);
 						}}
 						type="button"
 					>
-						<GarbageBin strokeWidth="2" />
+						{#if deleting}
+							<Spinner className="size-3.5" />
+						{:else}
+							<GarbageBin strokeWidth="2" />
+						{/if}
 					</button>
 				</Tooltip>
 			</div>
